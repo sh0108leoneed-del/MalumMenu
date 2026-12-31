@@ -5,7 +5,7 @@ namespace MalumMenu;
 public class GriefUI : MonoBehaviour
 {
     public static bool visible;
-    private static Rect _rect = new(40f, 40f, 430f, 620f);
+    private static Rect _rect = new(40f, 40f, 440f, 640f);
     private Vector2 _scroll;
     private string _nameBuf = "";
 
@@ -27,8 +27,13 @@ public class GriefUI : MonoBehaviour
         _scroll = GUILayout.BeginScrollView(_scroll);
 
         GUILayout.Label("HOST BYPASS");
-        GriefCheats.hostBypass = GUILayout.Toggle(GriefCheats.hostBypass, " Bypass host checks (MalumMenu's Host-Only too)");
-        GUILayout.Label("ONにすると、この下と MalumMenu 側の Host-Only が全部通るようになります。");
+        GriefCheats.hostBypass = GUILayout.Toggle(GriefCheats.hostBypass, " Bypass host checks");
+
+        GUILayout.Space(6);
+        GUILayout.Label("KICK GUARD");
+        GriefCheats.safeMode = GUILayout.Toggle(GriefCheats.safeMode, " Safe mode (slow spacing, recommended)");
+        GUILayout.Label($"queued: {GriefCheats.QueueCount} / ping: {Utils.GetPing()}ms");
+        if (GUILayout.Button("Clear queue")) { }
 
         GUILayout.Space(10);
         GUILayout.Label("GUARDIAN ANGEL (alive / no role)");
@@ -44,7 +49,7 @@ public class GriefUI : MonoBehaviour
         if (GUILayout.Button("Eject random player")) GriefCheats.EjectRandom();
         GriefCheats.meetingSpam = GUILayout.Toggle(GriefCheats.meetingSpam, " Meeting spam");
         GUILayout.Label($"interval: {GriefCheats.spamInterval:0.0}s");
-        GriefCheats.spamInterval = GUILayout.HorizontalSlider(GriefCheats.spamInterval, 0.1f, 3f);
+        GriefCheats.spamInterval = GUILayout.HorizontalSlider(GriefCheats.spamInterval, 0.5f, 5f);
 
         GUILayout.Space(10);
         GUILayout.Label("MURDER");
@@ -63,9 +68,9 @@ public class GriefUI : MonoBehaviour
         GriefCheats.doorSpam = GUILayout.Toggle(GriefCheats.doorSpam, " Door spam");
 
         GUILayout.Space(10);
-        GUILayout.Label("OVERLOAD (lag bomb)");
+        GUILayout.Label("OVERLOAD (lag bomb / kicks easy)");
         GUILayout.Label($"strength: {GriefCheats.overloadStrength}");
-        GriefCheats.overloadStrength = (int)GUILayout.HorizontalSlider(GriefCheats.overloadStrength, 100f, 20000f);
+        GriefCheats.overloadStrength = (int)GUILayout.HorizontalSlider(GriefCheats.overloadStrength, 50f, 2000f);
         if (GUILayout.Button("Fire overload")) GriefCheats.OverloadNow();
 
         GUILayout.Space(10);
@@ -81,9 +86,9 @@ public class GriefUI : MonoBehaviour
             GUILayout.BeginHorizontal();
             GUILayout.Label($"<color=#{ColorUtility.ToHtmlStringRGB(p.Data.Color)}>{p.Data.PlayerName}</color>",
                 GUILayout.Width(130f));
-            if (GUILayout.Button("Kill", GUILayout.Width(46f))) GriefCheats.KillOne(p);
-            if (GUILayout.Button("Protect", GUILayout.Width(56f))) GriefCheats.ProtectOne(p);
-            if (GUILayout.Button("TP", GUILayout.Width(38f))) GriefCheats.TeleportTo(p);
+            if (GUILayout.Button("Kill", GUILayout.Width(46f))) { var t = p; GriefCheats.Queue(() => GriefCheats.KillOne(t)); }
+            if (GUILayout.Button("Protect", GUILayout.Width(56f))) { var t = p; GriefCheats.Queue(() => GriefCheats.ProtectOne(t)); }
+            if (GUILayout.Button("TP", GUILayout.Width(38f))) { var t = p; GriefCheats.Queue(() => GriefCheats.TeleportTo(t)); }
             if (GUILayout.Button("Eject", GUILayout.Width(50f))) GriefCheats.Eject(p);
             GUILayout.EndHorizontal();
         }
