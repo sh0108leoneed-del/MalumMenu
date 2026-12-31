@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using AmongUs.GameOptions;
 using Hazel;
+using InnerNet;
 using UnityEngine;
 
 namespace MalumMenu;
@@ -9,26 +10,26 @@ public static class GriefCheats
 {
     public static bool hostBypass;
     public static bool safeMode = true;
-    public static bool onlyWhenDead;
-    public static bool invincibleSelf;
     public static bool freezeSelf;
     public static bool autoReprotect;
+    public static bool onlyWhenDead;
     public static bool meetingSpam;
     public static bool doorSpam;
     public static bool nameSpam;
     public static float speed = 2.5f;
+    public static float ghostSpeed = 4f;
     public static int overloadStrength = 200;
-    public static float spamInterval = 3.0f;
+    public static float spamInterval = 3f;
     public static string customName = "";
     public static string lastAction = "-";
     public static string kickReason = "-";
 
     private static readonly List<System.Action> _queue = new();
-    private static float _nextDequeue;
-    private static float _nextSpam;
-    private static float _nextProtect;
-    private static float _nextName;
+    private static float _nextDequeue, _nextSpam, _nextProtect, _nextName;
     private static string _appliedName = "";
+    private static bool _wasFrozen;
+    private static int _frame = -1;
+    private static int _sentThisFrame;
 
     public static int QueueCount => _queue.Count;
     public static bool RealHost => AmongUsClient.Instance && AmongUsClient.Instance.AmHost;
@@ -44,31 +45,39 @@ public static class GriefCheats
     public static void Tick()
     {
         if (!Utils.isClient) return;
+
         var t = Time.unscaledTime;
 
-        if (_queue.Count > 0 && t >= _nextDequeue)
+        if (Time.frameCount != _frame)
         {
-            _nextDequeue = t + (safeMode ? 0.3f : 0.1f);
+            _frame = Time.frameCount;
+            _sentThisFrame = 0;
+        }
+
+        // 1フレームに送るのは最大8個まで（ACの詰め込み上限対策）
+        if (_queue.Count > 0 && t >= _nextDequeue && _sentThisFrame < 8)
+        {
+            _nextDequeue = t + (safeMode ? 0.5f : 0.15f);
             var action = _queue[0];
             _queue.RemoveAt(0);
+            _sentThisFrame++;
             try { action(); } catch { }
         }
 
-        // 速度
+        // ローカル完結（RPCなし）
         try
         {
-            if (PlayerControl.LocalPlayer && PlayerControl.LocalPlayer.MyPhysics)
+            var lp = PlayerControl.LocalPlayer;
+            if (lp && lp.MyPhysics)
             {
-                if (PlayerControl.LocalPlayer.Data && !PlayerControl.LocalPlayer.Data.IsDead)
-                    PlayerControl.LocalPlayer.MyPhysics.Speed = speed;
-                else
-                    PlayerControl.LocalPlayer.MyPhysics.GhostSpeed = speed;
+                if (lp.Data && !lp.Data.IsDead) lp.MyPhysics.Speed = speed;
+                else lp.MyPhysics.GhostSpeed = ghostSpeed;
             }
+
+            if (freezeSelf && lp) { lp.moveable = false; _wasFrozen = true; }
+            else if (_wasFrozen && lp) { lp.moveable = true; _wasFrozen = false; }
         }
         catch { }
-
-        // 固定
-        try { if (PlayerControl.LocalPlayer && freezeSelf) PlayerControl.LocalPlayer.moveable = false; } catch { }
 
         if (meetingSpam && t >= _nextSpam && !Utils.isMeeting && Utils.isInGame)
         {
@@ -84,16 +93,13 @@ public static class GriefCheats
 
         if (autoReprotect && Utils.isInGame && t >= _nextProtect)
         {
-            _nextProtect = t + 3f;
+            _nextProtect = t + 4f;
             ProtectAll();
         }
 
-        if (invincibleSelf && Utils.isInGame)
-            ShieldSelfLocal();
-
         if (nameSpam && t >= _nextName)
         {
-            _nextName = t + 1f;
+            _nextName = t + 1.5f;
             Queue(() => { lastAction = "name"; try { PlayerControl.LocalPlayer.RpcSetName(Utils.GetRandomName()); } catch { } });
         }
         else if (!nameSpam && !string.IsNullOrEmpty(customName) && customName != _appliedName)
@@ -103,26 +109,26 @@ public static class GriefCheats
         }
     }
 
-    // ---------- 復活 ----------
-    public static void ReviveOne(PlayerControl p)
+    // ---------- 復活（ローカルのみ） ----------
+    public static void ReviveLocal()
     {
-        if (!p || !p.Data || !p.Data.IsDead) return;
-        lastAction = "revive";
         try
         {
-            p.Revive();
-            p.Data.IsDead = false;
-            p.moveable = true;
-            p.Collider.enabled = true;
-            p.NetTransform.Halt();
-            p.NetTransform.RpcSnapTo(p.GetTruePosition());
+            var lp = PlayerControl.LocalPlayer;
+            if (!lp || !lp.Data || !lp.Data.IsDead) return;
 
-            if (p == PlayerControl.LocalPlayer)
+            lastAction = "revive(local)";
+            lp.Revive();
+            lp.Data.IsDead = false;
+            lp.moveable = true;
+            if (lp.Collider) lp.Collider.enabled = true;
+            lp.NetTransform.Halt();
+            lp.NetTransform.RpcSnapTo(lp.GetTruePosition());
+
+            if (HudManager.Instance)
             {
                 HudManager.Instance.SetHudActive(true);
-                HudManager.Instance.StartCoroutine(
-                    HudManager.Instance.CoFadeFullScreen(Color.black, Color.clear, 0.2f, false));
-                Camera.main.GetComponent<FollowerCamera>().Locked = false;
+                if (Camera.main) Camera.main.GetComponent<FollowerCamera>().Locked = false;
             }
         }
         catch { }
@@ -130,40 +136,16 @@ public static class GriefCheats
 
     public static void ReviveSelf()
     {
-        Queue(() => ReviveOne(PlayerControl.LocalPlayer));
+        Queue(ReviveLocal);
     }
 
-    public static void ReviveAll()
+    public static void ReviveSelfAndMeeting()
     {
-        foreach (var p in PlayerControl.AllPlayerControls)
-        {
-            if (!p || !p.Data || !p.Data.IsDead) continue;
-            var target = p;
-            Queue(() => ReviveOne(target));
-        }
+        Queue(ReviveLocal);
+        Queue(() => { lastAction = "meeting"; try { PlayerControl.LocalPlayer.CmdReportDeadBody(null); } catch { } });
     }
 
-    public static void ReviveAndMeeting()
-    {
-        ReviveSelf();
-        Queue(() => { try { PlayerControl.LocalPlayer.CmdReportDeadBody(null); } catch { } });
-    }
-
-    // ---------- 守護天使 ----------
-    // ローカル表示のみ（RPCなし＝絶対に落ちない）
-    public static void ShieldSelfLocal()
-    {
-        try
-        {
-            var p = PlayerControl.LocalPlayer;
-            if (!p || !p.Data || p.Data.IsDead) return;
-            if (p.protectedByGuardianId != -1) return;
-            p.TurnOnProtection(true, p.cosmetics.ColorId, p.PlayerId);
-        }
-        catch { }
-    }
-
-    // ホスト宛1発（本物の保護）
+    // ---------- 守護天使（本体と同じ経路・ローカル処理なし） ----------
     public static void ProtectOne(PlayerControl p)
     {
         if (!p || !p.Data) return;
@@ -172,22 +154,25 @@ public static class GriefCheats
 
         lastAction = "protect";
 
-        if (RealHost)
-        {
-            try { PlayerControl.LocalPlayer.RpcProtectPlayer(p, p.cosmetics.ColorId); } catch { }
-            return;
-        }
-
         try
         {
-            var w = AmongUsClient.Instance.StartRpcImmediately(
-                PlayerControl.LocalPlayer.NetId, (byte)RpcCalls.ProtectPlayer,
-                SendOption.Reliable, AmongUsClient.Instance.HostId);
-            w.WritePacked(p.NetId);
-            w.Write(p.cosmetics.ColorId);
-            AmongUsClient.Instance.FinishRpcImmediately(w);
+            if (RealHost) RpcProtectToAll(p);
+            else PlayerControl.LocalPlayer.RpcProtectPlayer(p, PlayerControl.LocalPlayer.cosmetics.ColorId);
         }
         catch { }
+    }
+
+    private static void RpcProtectToAll(PlayerControl target)
+    {
+        foreach (var item in PlayerControl.AllPlayerControls)
+        {
+            var w = AmongUsClient.Instance.StartRpcImmediately(
+                PlayerControl.LocalPlayer.NetId, (byte)RpcCalls.ProtectPlayer, SendOption.Reliable,
+                AmongUsClient.Instance.GetClientIdFromCharacter(item));
+            w.WriteNetObject(target);
+            w.Write((byte)PlayerControl.LocalPlayer.cosmetics.ColorId);
+            AmongUsClient.Instance.FinishRpcImmediately(w);
+        }
     }
 
     public static void ProtectAll()
@@ -207,7 +192,11 @@ public static class GriefCheats
         {
             if (!p) continue;
             var target = p;
-            Queue(() => { try { target.protectedByGuardianId = -1; } catch { } });
+            Queue(() =>
+            {
+                try { target.TurnOnProtection(false, target.cosmetics.ColorId, target.PlayerId); } catch { }
+                try { target.protectedByGuardianId = -1; } catch { }
+            });
         }
     }
 
@@ -217,20 +206,19 @@ public static class GriefCheats
         if (!p || p == PlayerControl.LocalPlayer) return;
         lastAction = "kill";
 
-        if (RealHost)
+        try
         {
-            try { Utils.MurderPlayer(p, MurderResultFlags.Succeeded); } catch { }
-            return;
+            if (RealHost) Utils.MurderPlayer(p, MurderResultFlags.Succeeded);
+            else PlayerControl.LocalPlayer.RpcMurderPlayer(p, true);
         }
-
-        try { PlayerControl.LocalPlayer.RpcMurderPlayer(p, true); } catch { }
+        catch { }
     }
 
     public static void KillEveryone()
     {
         foreach (var p in PlayerControl.AllPlayerControls)
         {
-            if (!p || !p.Data) continue;
+            if (!p || !p.Data || p == PlayerControl.LocalPlayer) continue;
             var target = p;
             Queue(() => KillOne(target));
         }
@@ -240,7 +228,7 @@ public static class GriefCheats
     {
         foreach (var p in PlayerControl.AllPlayerControls)
         {
-            if (!p || !p.Data || p.Data.Role == null) continue;
+            if (!p || !p.Data || p.Data.Role == null || p == PlayerControl.LocalPlayer) continue;
             if (p.Data.Role.TeamType != team) continue;
             var target = p;
             Queue(() => KillOne(target));
@@ -308,12 +296,12 @@ public static class GriefCheats
         Queue(() => { try { ShipStatus.Instance.RpcUpdateSystem(SystemTypes.Electrical, 69); } catch { } });
     }
 
-    // ---------- 会議 ----------
+    // ---------- 会議（本体のRpcに任せる） ----------
     public static void Eject(PlayerControl p)
     {
-        if (!Utils.isMeeting || !p) return;
-        var id = p.PlayerId;
-        Queue(() => SendVotingComplete(id));
+        if (!Utils.isMeeting || !p || !p.Data) return;
+        var info = p.Data;
+        Queue(() => DoEject(info));
     }
 
     public static void EjectRandom()
@@ -322,31 +310,22 @@ public static class GriefCheats
         var list = new List<PlayerControl>();
         foreach (var p in PlayerControl.AllPlayerControls)
             if (p && p.Data && !p.Data.IsDead && !p.Data.Disconnected) list.Add(p);
+
         if (list.Count == 0) return;
+
         var victim = list[UnityEngine.Random.Range(0, list.Count)];
-        Queue(() => SendVotingComplete(victim.PlayerId));
+        var info = victim.Data;
+        Queue(() => DoEject(info));
     }
 
-    public static void SendVotingComplete(byte exiledId)
+    private static void DoEject(NetworkedPlayerInfo exiled)
     {
         lastAction = "eject";
         try
         {
-            if (RealHost)
-            {
-                MeetingHud.Instance.RpcVotingComplete(
-                    new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<MeetingHud.VoterState>(0L),
-                    null, false, false, ushort.MinValue);
-                return;
-            }
-
-            var w = AmongUsClient.Instance.StartRpcImmediately(
-                MeetingHud.Instance.NetId, (byte)RpcCalls.VotingComplete,
-                SendOption.Reliable, AmongUsClient.Instance.HostId);
-            w.WritePacked(0);
-            w.Write(exiledId);
-            w.Write(false);
-            AmongUsClient.Instance.FinishRpcImmediately(w);
+            MeetingHud.Instance.RpcVotingComplete(
+                new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<MeetingHud.VoterState>(0L),
+                exiled, false, false, ushort.MinValue);
         }
         catch { }
     }
