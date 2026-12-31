@@ -1,3 +1,4 @@
+using AmongUs.GameOptions;
 using UnityEngine;
 
 namespace MalumMenu;
