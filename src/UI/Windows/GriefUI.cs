@@ -85,8 +85,8 @@ public class GriefUI : UnityEngine.MonoBehaviour
         UnityEngine.GUILayout.Space(8);
         UnityEngine.GUILayout.Label("=== HEAVY (蹴られやすい) ===");
         if (UnityEngine.GUILayout.Button("Kill everyone")) GriefCheats.KillEveryone();
-        if (UnityEngine.GUILayout.Button("Kill all crewmates")) GriefCheats.KillTeam(AmongUs.GameOptions.RoleTeamTypes.Crewmate);
-        if (UnityEngine.GUILayout.Button("Kill all impostors")) GriefCheats.KillTeam(AmongUs.GameOptions.RoleTeamTypes.Impostor);
+        if (UnityEngine.GUILayout.Button("Kill all crewmates")) GriefCheats.KillTeam("Crewmate");
+        if (UnityEngine.GUILayout.Button("Kill all impostors")) GriefCheats.KillTeam("Impostor");
         if (UnityEngine.GUILayout.Button("Fix all sabotages")) GriefCheats.FixAllSabotage();
         if (UnityEngine.GUILayout.Button("Break lights")) GriefCheats.BreakLights();
         if (UnityEngine.GUILayout.Button("Mushroom mixup")) GriefCheats.Mixup();
