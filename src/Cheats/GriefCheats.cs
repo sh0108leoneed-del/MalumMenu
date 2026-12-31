@@ -59,6 +59,7 @@ public static class GriefCheats
         freezeSelf = noclip = zoomEnabled = false;
         speed = 2.5f;
         ghostSpeed = 3f;
+        try { if (Camera.main) Camera.main.orthographicSize = 3f; } catch { }
         lastAction = "panic reset";
     }
 
@@ -88,20 +89,22 @@ public static class GriefCheats
         try
         {
             var lp = PlayerControl.LocalPlayer;
-            if (!lp) return;
 
-            if (lp.MyPhysics)
+            if (lp)
             {
-                if (lp.Data && !lp.Data.IsDead) lp.MyPhysics.Speed = speed;
-                else lp.MyPhysics.GhostSpeed = ghostSpeed;
+                if (lp.MyPhysics)
+                {
+                    if (lp.Data && !lp.Data.IsDead) lp.MyPhysics.Speed = speed;
+                    else lp.MyPhysics.GhostSpeed = ghostSpeed;
+                }
+
+                if (lp.Collider) lp.Collider.enabled = !(noclip || lp.onLadder);
+
+                if (zoomEnabled && Camera.main) Camera.main.orthographicSize = zoom;
+
+                if (freezeSelf) { lp.moveable = false; _wasFrozen = true; }
+                else if (_wasFrozen) { lp.moveable = true; _wasFrozen = false; }
             }
-
-            if (lp.Collider) lp.Collider.enabled = !(noclip || lp.onLadder);
-
-            if (zoomEnabled && Camera.main) Camera.main.orthographicSize = zoom;
-
-            if (freezeSelf) { lp.moveable = false; _wasFrozen = true; }
-            else if (_wasFrozen) { lp.moveable = true; _wasFrozen = false; }
         }
         catch { }
 
@@ -181,7 +184,7 @@ public static class GriefCheats
     // ---------- 守護天使 ----------
     public static void ProtectOne(PlayerControl p)
     {
-        if (!p || !p.Data) return;
+        if (!p || !p.Data || !p.cosmetics) return;
         if (p.protectedByGuardianId != -1) return;
         if (onlyWhenDead && PlayerControl.LocalPlayer.Data && !PlayerControl.LocalPlayer.Data.IsDead) return;
 
@@ -324,12 +327,15 @@ public static class GriefCheats
     // ---------- タスク ----------
     public static void CompleteMyTasks()
     {
+        var lp = PlayerControl.LocalPlayer;
+        if (!lp || lp.myTasks == null) return;
+
         lastAction = "tasks";
-        foreach (var task in PlayerControl.LocalPlayer.myTasks)
+        foreach (var task in lp.myTasks)
         {
             if (!task) continue;
             var id = task.Id;
-            Queue(() => { try { PlayerControl.LocalPlayer.RpcCompleteTask(id); } catch { } });
+            Queue(() => { try { lp.RpcCompleteTask(id); } catch { } });
         }
     }
 
@@ -371,6 +377,7 @@ public static class GriefCheats
         {
             try
             {
+                if (ShipStatus.Instance.AllVents == null) return;
                 foreach (var vent in ShipStatus.Instance.AllVents)
                     VentilationSystem.Update(VentilationSystem.Operation.BootImpostors, vent.Id);
             }
