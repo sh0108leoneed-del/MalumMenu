@@ -10,13 +10,14 @@ public static class GriefCheats
 {
     public static bool hostBypass;
     public static bool safeMode = true;
-    public static bool protectEveryoneAlive;
-    public static bool protectSelf;
+    public static bool localShieldVisual;
+    public static bool autoReprotect;
     public static bool meetingSpam;
     public static bool doorSpam;
     public static int overloadStrength = 200;
-    public static float spamInterval = 2.0f;
+    public static float spamInterval = 3.0f;
     public static string customName = "";
+    public static string lastAction = "-";
 
     private static readonly List<System.Action> _queue = new();
     private static float _nextDequeue;
@@ -28,7 +29,7 @@ public static class GriefCheats
 
     public static void Queue(System.Action action)
     {
-        if (_queue.Count >= 80) return;
+        if (_queue.Count >= 40) return;
         _queue.Add(action);
     }
 
@@ -37,10 +38,9 @@ public static class GriefCheats
         if (!Utils.isClient) return;
         var t = Time.unscaledTime;
 
-        // キューを1個ずつ、間隔を空けて実行する（キック対策の本体）
         if (_queue.Count > 0 && t >= _nextDequeue)
         {
-            _nextDequeue = t + (safeMode ? 0.25f : 0.08f);
+            _nextDequeue = t + (safeMode ? 0.3f : 0.1f);
             var action = _queue[0];
             _queue.RemoveAt(0);
             try { action(); } catch { }
@@ -49,37 +49,57 @@ public static class GriefCheats
         if (meetingSpam && t >= _nextSpam && !Utils.isMeeting && Utils.isInGame)
         {
             _nextSpam = t + spamInterval;
-            Queue(() => { try { PlayerControl.LocalPlayer.CmdReportDeadBody(null); } catch { } });
+            Queue(() => { lastAction = "meeting"; try { PlayerControl.LocalPlayer.CmdReportDeadBody(null); } catch { } });
         }
 
         if (doorSpam && t >= _nextSpam && Utils.isShip && !Utils.isLobby)
         {
             _nextSpam = t + spamInterval;
-            Queue(CloseAllDoorsOnce);
+            Queue(() => { lastAction = "doors"; try { DoorsHandler.CloseAllDoors(); } catch { } });
         }
 
-        if ((protectEveryoneAlive || protectSelf) && Utils.isInGame && t >= _nextProtect)
+        if (autoReprotect && Utils.isInGame && t >= _nextProtect)
         {
-            _nextProtect = t + 2f;
-            if (protectSelf) Queue(() => ProtectOne(PlayerControl.LocalPlayer));
-            if (protectEveryoneAlive) ProtectAll();
+            _nextProtect = t + 3f;
+            ProtectAll();
         }
 
         if (!string.IsNullOrEmpty(customName) && customName != _appliedName)
         {
             _appliedName = customName;
-            Queue(() => { try { PlayerControl.LocalPlayer.RpcSetName(customName); } catch { } });
+            Queue(() => { lastAction = "name"; try { PlayerControl.LocalPlayer.RpcSetName(customName); } catch { } });
         }
     }
 
-    // --- 保護 ---
+    // --- 保護：ホスト宛に1発だけ ---
     public static void ProtectOne(PlayerControl p)
     {
-        if (!p || !p.Data || p.protectedByGuardianId != -1) return;
+        if (!p || !p.Data) return;
+        if (p.protectedByGuardianId != -1) return;
+
+        var color = p.cosmetics.ColorId;
+        var guardianId = PlayerControl.LocalPlayer.PlayerId;
+
+        if (Utils.isHost)
+        {
+            try { PlayerControl.LocalPlayer.RpcProtectPlayer(p, color); } catch { }
+            return;
+        }
+
+        // 見た目だけ先に付けたい場合のみ（RPCは飛ばさない）
+        if (localShieldVisual && p == PlayerControl.LocalPlayer)
+        {
+            try { PlayerControl.LocalPlayer.TurnOnProtection(true, color, guardianId); } catch { }
+        }
+
         try
         {
-            PlayerControl.LocalPlayer.TurnOnProtection(true, p.cosmetics.ColorId, p.PlayerId);
-            PlayerControl.LocalPlayer.RpcProtectPlayer(p, p.cosmetics.ColorId);
+            var w = AmongUsClient.Instance.StartRpcImmediately(
+                PlayerControl.LocalPlayer.NetId, (byte)RpcCalls.ProtectPlayer,
+                SendOption.Reliable, AmongUsClient.Instance.HostId);
+            w.WriteNetObject(p);
+            w.Write(color);
+            AmongUsClient.Instance.FinishRpcImmediately(w);
         }
         catch { }
     }
@@ -91,7 +111,7 @@ public static class GriefCheats
             if (!p || !p.Data || p.Data.Disconnected) continue;
             if (p.protectedByGuardianId != -1) continue;
             var target = p;
-            Queue(() => ProtectOne(target));
+            Queue(() => { lastAction = "protect"; ProtectOne(target); });
         }
     }
 
@@ -105,11 +125,20 @@ public static class GriefCheats
         }
     }
 
-    // --- キル ---
+    // --- キル：RpcMurderPlayer 1発 ---
     public static void KillOne(PlayerControl p)
     {
         if (!p || p == PlayerControl.LocalPlayer) return;
-        try { Utils.MurderPlayer(p, MurderResultFlags.Succeeded); } catch { }
+
+        lastAction = "kill";
+
+        if (Utils.isHost)
+        {
+            try { Utils.MurderPlayer(p, MurderResultFlags.Succeeded); } catch { }
+            return;
+        }
+
+        try { PlayerControl.LocalPlayer.RpcMurderPlayer(p, true); } catch { }
     }
 
     public static void KillEveryone()
@@ -137,6 +166,7 @@ public static class GriefCheats
     public static void TeleportTo(PlayerControl p)
     {
         if (!p || !p.NetTransform) return;
+        lastAction = "tp";
         try { PlayerControl.LocalPlayer.NetTransform.RpcSnapTo(p.GetTruePosition()); } catch { }
     }
 
@@ -152,18 +182,12 @@ public static class GriefCheats
     }
 
     // --- 妨害 ---
-    private static void CloseAllDoorsOnce()
-    {
-        try { DoorsHandler.CloseAllDoors(); } catch { }
-    }
-
     public static void FixAllSabotage()
     {
         if (!Utils.isShip) return;
+        lastAction = "fix";
         Queue(() => { try { ShipStatus.Instance.RpcUpdateSystem(SystemTypes.Reactor, (byte)16); } catch { } });
         Queue(() => { try { ShipStatus.Instance.RpcUpdateSystem(SystemTypes.Laboratory, (byte)16); } catch { } });
-        Queue(() => { try { ShipStatus.Instance.RpcUpdateSystem(SystemTypes.HeliSabotage, (byte)16); } catch { } });
-        Queue(() => { try { ShipStatus.Instance.RpcUpdateSystem(SystemTypes.HeliSabotage, (byte)17); } catch { } });
         Queue(() => { try { ShipStatus.Instance.RpcUpdateSystem(SystemTypes.LifeSupp, (byte)16); } catch { } });
         Queue(() => { try { ShipStatus.Instance.RpcUpdateSystem(SystemTypes.Comms, (byte)16); } catch { } });
         for (byte i = 0; i < 5; i++)
@@ -176,6 +200,7 @@ public static class GriefCheats
     public static void BreakLights()
     {
         if (!Utils.isShip) return;
+        lastAction = "lights";
         Queue(() => { try { ShipStatus.Instance.RpcUpdateSystem(SystemTypes.Electrical, 69); } catch { } });
     }
 
@@ -200,6 +225,7 @@ public static class GriefCheats
 
     public static void SendVotingComplete(byte exiledId)
     {
+        lastAction = "eject";
         try
         {
             if (Utils.isHost)
@@ -223,8 +249,8 @@ public static class GriefCheats
 
     public static void OverloadNow()
     {
-        // 回線が細いときに撃つと確実に落ちるのでpingで止める
-        if (Utils.GetPing() > 400) return;
+        if (Utils.GetPing() > 400) { lastAction = "overload skipped (ping)"; return; }
+        lastAction = "overload";
         try { Utils.Overload(-1, overloadStrength); } catch { }
     }
 }
