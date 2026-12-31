@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace MalumMenu;
 
-[BepInPlugin("venice.grieftools", "Venice Grief Tools", "1.3.0")]
+[BepInPlugin("venice.grieftools", "Venice Grief Tools", "1.4.0")]
 [BepInProcess("Among Us.exe")]
 public class GriefPlugin : BasePlugin
 {
@@ -31,10 +31,8 @@ public class GriefPlugin : BasePlugin
             Log.LogError("GriefTools: PatchAll failed -> " + e.Message);
         }
 
-        // ShowCustom(string) … 理由文つきポップアップ
-        TryPatch("ShowCustom", typeof(KickLogPatch), nameof(KickLogPatch.Prefix), true);
-        // Show() … 理由文なしポップアップ（中身を総当たりで読む）
-        TryPatch("Show", typeof(KickLogPatch2), nameof(KickLogPatch2.Prefix), false);
+        TryPatch("ShowCustom", typeof(KickPopupPatch), nameof(KickPopupPatch.Prefix), true);
+        TryPatch("Show", typeof(KickPopupPatch2), nameof(KickPopupPatch2.Prefix), false);
 
         AddComponent<GriefUI>();
         Log.LogInfo("GriefTools: UI added");
@@ -70,7 +68,7 @@ public class GriefPlugin : BasePlugin
 }
 
 // 理由文つき（ShowCustom）
-public static class KickLogPatch
+public static class KickPopupPatch
 {
     public static void Prefix(string __0)
     {
@@ -84,7 +82,7 @@ public static class KickLogPatch
 }
 
 // 理由文なし（Show）：ポップアップ内のテキストを総当たりで読む
-public static class KickLogPatch2
+public static class KickPopupPatch2
 {
     public static void Prefix()
     {
