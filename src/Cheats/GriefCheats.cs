@@ -1,9 +1,3 @@
-using System.Collections.Generic;
-using AmongUs.GameOptions;
-using Hazel;
-using InnerNet;
-using UnityEngine;
-
 namespace MalumMenu;
 
 public static class GriefCheats
@@ -11,7 +5,6 @@ public static class GriefCheats
     public static bool hostBypass;
     public static bool safeMode = true;
 
-    // ローカル系
     public static bool noclip;
     public static bool zoomEnabled;
     public static float zoom = 3f;
@@ -20,7 +13,6 @@ public static class GriefCheats
     public static float speed = 2.5f;
     public static float ghostSpeed = 4f;
 
-    // RPC系
     public static bool onlyWhenDead;
     public static bool autoReprotect;
     public static bool meetingSpam;
@@ -34,7 +26,7 @@ public static class GriefCheats
     public static string lastAction = "-";
     public static string kickReason = "-";
 
-    private static readonly List<System.Action> _queue = new();
+    private static readonly System.Collections.Generic.List<System.Action> _queue = new();
     private static float _nextDequeue, _nextSpam, _nextProtect, _nextName, _nextChat;
     private static string _appliedName = "";
     private static bool _wasFrozen;
@@ -59,7 +51,7 @@ public static class GriefCheats
         freezeSelf = noclip = zoomEnabled = false;
         speed = 2.5f;
         ghostSpeed = 3f;
-        try { if (Camera.main) Camera.main.orthographicSize = 3f; } catch { }
+        try { if (UnityEngine.Camera.main) UnityEngine.Camera.main.orthographicSize = 3f; } catch { }
         lastAction = "panic reset";
     }
 
@@ -67,15 +59,14 @@ public static class GriefCheats
     {
         if (!Utils.isClient) return;
 
-        var t = Time.unscaledTime;
+        var t = UnityEngine.Time.unscaledTime;
 
-        if (Time.frameCount != _frame)
+        if (UnityEngine.Time.frameCount != _frame)
         {
-            _frame = Time.frameCount;
+            _frame = UnityEngine.Time.frameCount;
             _sentThisFrame = 0;
         }
 
-        // 1フレームに送るのは最大8個まで（ACの詰め込み上限対策）
         if (_queue.Count > 0 && t >= _nextDequeue && _sentThisFrame < 8)
         {
             _nextDequeue = t + (safeMode ? 0.5f : 0.15f);
@@ -85,7 +76,6 @@ public static class GriefCheats
             try { action(); } catch { }
         }
 
-        // ---- ローカル完結（RPCなし） ----
         try
         {
             var lp = PlayerControl.LocalPlayer;
@@ -100,7 +90,7 @@ public static class GriefCheats
 
                 if (lp.Collider) lp.Collider.enabled = !(noclip || lp.onLadder);
 
-                if (zoomEnabled && Camera.main) Camera.main.orthographicSize = zoom;
+                if (zoomEnabled && UnityEngine.Camera.main) UnityEngine.Camera.main.orthographicSize = zoom;
 
                 if (freezeSelf) { lp.moveable = false; _wasFrozen = true; }
                 else if (_wasFrozen) { lp.moveable = true; _wasFrozen = false; }
@@ -144,7 +134,6 @@ public static class GriefCheats
         }
     }
 
-    // ---------- 復活（ローカルのみ） ----------
     public static void ReviveLocal()
     {
         try
@@ -163,9 +152,9 @@ public static class GriefCheats
             if (HudManager.Instance)
             {
                 HudManager.Instance.SetHudActive(true);
-                if (Camera.main)
+                if (UnityEngine.Camera.main)
                 {
-                    var cam = Camera.main.GetComponent<FollowerCamera>();
+                    var cam = UnityEngine.Camera.main.GetComponent<FollowerCamera>();
                     if (cam) cam.Locked = false;
                 }
             }
@@ -181,7 +170,6 @@ public static class GriefCheats
         Queue(() => { lastAction = "meeting"; try { PlayerControl.LocalPlayer.CmdReportDeadBody(null); } catch { } });
     }
 
-    // ---------- 守護天使 ----------
     public static void ProtectOne(PlayerControl p)
     {
         if (!p || !p.Data || !p.cosmetics) return;
@@ -189,26 +177,7 @@ public static class GriefCheats
         if (onlyWhenDead && PlayerControl.LocalPlayer.Data && !PlayerControl.LocalPlayer.Data.IsDead) return;
 
         lastAction = "protect";
-
-        try
-        {
-            if (RealHost) RpcProtectToAll(p);
-            else PlayerControl.LocalPlayer.RpcProtectPlayer(p, PlayerControl.LocalPlayer.cosmetics.ColorId);
-        }
-        catch { }
-    }
-
-    private static void RpcProtectToAll(PlayerControl target)
-    {
-        foreach (var item in PlayerControl.AllPlayerControls)
-        {
-            var w = AmongUsClient.Instance.StartRpcImmediately(
-                PlayerControl.LocalPlayer.NetId, (byte)RpcCalls.ProtectPlayer, SendOption.Reliable,
-                AmongUsClient.Instance.GetClientIdFromCharacter(item));
-            w.WriteNetObject(target);
-            w.Write((byte)PlayerControl.LocalPlayer.cosmetics.ColorId);
-            AmongUsClient.Instance.FinishRpcImmediately(w);
-        }
+        try { PlayerControl.LocalPlayer.RpcProtectPlayer(p, PlayerControl.LocalPlayer.cosmetics.ColorId); } catch { }
     }
 
     public static void ProtectAll()
@@ -236,18 +205,11 @@ public static class GriefCheats
         }
     }
 
-    // ---------- キル ----------
     public static void KillOne(PlayerControl p)
     {
         if (!p || p == PlayerControl.LocalPlayer) return;
         lastAction = "kill";
-
-        try
-        {
-            if (RealHost) Utils.MurderPlayer(p, MurderResultFlags.Succeeded);
-            else PlayerControl.LocalPlayer.RpcMurderPlayer(p, true);
-        }
-        catch { }
+        try { PlayerControl.LocalPlayer.RpcMurderPlayer(p, true); } catch { }
     }
 
     public static void KillEveryone()
@@ -260,7 +222,7 @@ public static class GriefCheats
         }
     }
 
-    public static void KillTeam(RoleTeamTypes team)
+    public static void KillTeam(AmongUs.GameOptions.RoleTeamTypes team)
     {
         foreach (var p in PlayerControl.AllPlayerControls)
         {
@@ -271,7 +233,6 @@ public static class GriefCheats
         }
     }
 
-    // ---------- 移動 ----------
     public static void TeleportTo(PlayerControl p)
     {
         if (!p || !p.NetTransform) return;
@@ -292,12 +253,11 @@ public static class GriefCheats
 
     public static void SnapToCursor()
     {
-        if (!Camera.main) return;
+        if (!UnityEngine.Camera.main) return;
         lastAction = "cursor tp";
-        try { PlayerControl.LocalPlayer.NetTransform.RpcSnapTo(Camera.main.ScreenToWorldPoint(Input.mousePosition)); } catch { }
+        try { PlayerControl.LocalPlayer.NetTransform.RpcSnapTo(UnityEngine.Camera.main.ScreenToWorldPoint(UnityEngine.Input.mousePosition)); } catch { }
     }
 
-    // ---------- チャット ----------
     public static void SendChat(string msg)
     {
         if (string.IsNullOrWhiteSpace(msg)) return;
@@ -305,7 +265,6 @@ public static class GriefCheats
         try { PlayerControl.LocalPlayer.RpcSendChat(msg); } catch { }
     }
 
-    // ---------- 通報 ----------
     public static void ReportBody(PlayerControl p)
     {
         if (!p || !p.Data) return;
@@ -324,7 +283,6 @@ public static class GriefCheats
         lastAction = "no body";
     }
 
-    // ---------- タスク ----------
     public static void CompleteMyTasks()
     {
         var lp = PlayerControl.LocalPlayer;
@@ -339,7 +297,6 @@ public static class GriefCheats
         }
     }
 
-    // ---------- 妨害 ----------
     public static void FixAllSabotage()
     {
         if (!Utils.isShip) return;
@@ -385,7 +342,6 @@ public static class GriefCheats
         });
     }
 
-    // ---------- 会議 ----------
     public static void Eject(PlayerControl p)
     {
         if (!Utils.isMeeting || !p || !p.Data) return;
@@ -396,7 +352,7 @@ public static class GriefCheats
     public static void EjectRandom()
     {
         if (!Utils.isMeeting) return;
-        var list = new List<PlayerControl>();
+        var list = new System.Collections.Generic.List<PlayerControl>();
         foreach (var p in PlayerControl.AllPlayerControls)
             if (p && p.Data && !p.Data.IsDead && !p.Data.Disconnected) list.Add(p);
 
@@ -425,7 +381,6 @@ public static class GriefCheats
         try { Utils.Overload(-1, overloadStrength); } catch { }
     }
 
-    // ---------- 表示用 ----------
     public static string RoleText(NetworkedPlayerInfo d)
     {
         try
