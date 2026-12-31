@@ -1,13 +1,16 @@
 using System;
 using System.Linq;
+using System.Reflection;
+using System.Text;
 using BepInEx;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
+using UnityEngine;
 
 namespace MalumMenu;
 
-[BepInPlugin("venice.grieftools", "Venice Grief Tools", "1.2.0")]
+[BepInPlugin("venice.grieftools", "Venice Grief Tools", "1.3.0")]
 [BepInProcess("Among Us.exe")]
 public class GriefPlugin : BasePlugin
 {
@@ -28,19 +31,27 @@ public class GriefPlugin : BasePlugin
             Log.LogError("GriefTools: PatchAll failed -> " + e.Message);
         }
 
-        TryPatch("ShowCustom", typeof(KickLogPatch), nameof(KickLogPatch.Prefix));
-        TryPatch("Show", typeof(KickLogPatch2), nameof(KickLogPatch2.Prefix));
+        // ShowCustom(string) … 理由文つきポップアップ
+        TryPatch("ShowCustom", typeof(KickLogPatch), nameof(KickLogPatch.Prefix), true);
+        // Show() … 理由文なしポップアップ（中身を総当たりで読む）
+        TryPatch("Show", typeof(KickLogPatch2), nameof(KickLogPatch2.Prefix), false);
 
         AddComponent<GriefUI>();
         Log.LogInfo("GriefTools: UI added");
     }
 
-    private void TryPatch(string methodName, Type patchType, string patchMethod)
+    private void TryPatch(string methodName, Type patchType, string patchMethod, bool wantsStringArg)
     {
         try
         {
             var target = AccessTools.GetDeclaredMethods(typeof(DisconnectPopup))
-                .FirstOrDefault(m => m.Name == methodName && m.GetParameters().Length == (methodName == "Show" ? 0 : 1));
+                .FirstOrDefault(m =>
+                {
+                    if (m.Name != methodName) return false;
+                    var ps = m.GetParameters();
+                    if (wantsStringArg) return ps.Length == 1 && ps[0].ParameterType == typeof(string);
+                    return ps.Length == 0;
+                });
 
             if (target == null)
             {
@@ -58,6 +69,53 @@ public class GriefPlugin : BasePlugin
     }
 }
 
+// 理由文つき（ShowCustom）
+public static class KickLogPatch
+{
+    public static void Prefix(string __0)
+    {
+        try
+        {
+            GriefCheats.kickReason = __0;
+            GriefPlugin.Log2?.LogWarning("[KICK] " + __0);
+        }
+        catch { }
+    }
+}
+
+// 理由文なし（Show）：ポップアップ内のテキストを総当たりで読む
+public static class KickLogPatch2
+{
+    public static void Prefix()
+    {
+        try
+        {
+            var inst = UnityEngine.Object.FindObjectOfType<DisconnectPopup>();
+            if (!inst) { GriefCheats.kickReason = "(popup not found)"; return; }
+
+            var sb = new StringBuilder();
+
+            foreach (var c in inst.GetComponentsInChildren<TMPro.TMP_Text>(true))
+                if (c && !string.IsNullOrEmpty(c.text)) sb.Append(c.text).Append(" | ");
+
+            foreach (var f in inst.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (f.FieldType != typeof(string)) continue;
+                var v = f.GetValue(inst) as string;
+                if (!string.IsNullOrEmpty(v)) sb.Append(f.Name).Append('=').Append(v).Append(" | ");
+            }
+
+            GriefCheats.kickReason = sb.Length > 0 ? sb.ToString() : "(empty)";
+            GriefPlugin.Log2?.LogWarning("[KICK] " + GriefCheats.kickReason);
+        }
+        catch (Exception e)
+        {
+            GriefCheats.kickReason = "read failed: " + e.Message;
+        }
+    }
+}
+
+// MalumMenu のホスト判定だけ true にすり替える
 [HarmonyPatch(typeof(Utils), "get_isHost")]
 public static class Utils_isHost_Patch
 {
@@ -67,12 +125,13 @@ public static class Utils_isHost_Patch
     }
 }
 
+// キルクール0（自分専用・ローカル）
 [HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.SetKillTimer))]
 public static class PlayerControl_SetKillTimer_Patch
 {
     public static void Prefix(PlayerControl __instance, ref float time)
     {
-        if (GriefCheats.hostBypass || !CheatToggles.noKillCd) return;
+        if (!GriefCheats.hostBypass || !CheatToggles.noKillCd) return;
         if (!__instance.AmOwner) return;
         time = 0f;
     }
