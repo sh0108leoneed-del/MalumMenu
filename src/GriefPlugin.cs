@@ -1,4 +1,7 @@
+using System;
+using System.Linq;
 using BepInEx;
+using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
 
@@ -8,17 +11,56 @@ namespace MalumMenu;
 [BepInProcess("Among Us.exe")]
 public class GriefPlugin : BasePlugin
 {
+    public static ManualLogSource Log2;
     public Harmony Harmony { get; } = new("venice.grieftools");
 
     public override void Load()
     {
-        Harmony.PatchAll();
+        Log2 = Log;
+
+        // 失敗しても UI は出す（本体を道連れにしない）
+        try
+        {
+            Harmony.PatchAll();
+            Log.LogInfo("GriefTools: PatchAll done");
+        }
+        catch (Exception e)
+        {
+            Log.LogError("GriefTools: PatchAll failed -> " + e.Message);
+        }
+
+        TryPatchKickLog();
+
         AddComponent<GriefUI>();
+        Log.LogInfo("GriefTools: UI added");
+    }
+
+    private void TryPatchKickLog()
+    {
+        try
+        {
+            var target = AccessTools.GetDeclaredMethods(typeof(DisconnectPopup))
+                .FirstOrDefault(m => m.Name == "Show");
+
+            if (target == null)
+            {
+                Log.LogWarning("GriefTools: DisconnectPopup.Show not found");
+                return;
+            }
+
+            Harmony.Patch(target,
+                prefix: new HarmonyMethod(typeof(KickLogPatch), nameof(KickLogPatch.Prefix)));
+
+            Log.LogInfo("GriefTools: kick log attached to " + target);
+        }
+        catch (Exception e)
+        {
+            Log.LogWarning("GriefTools: kick log failed -> " + e.Message);
+        }
     }
 }
 
-// MalumMenu の「ホスト限定」判定だけを true にすり替える。
-// ゲーム本体の AmHost は触らないので、RPC は普通のクライアントとして飛ぶ。
+// MalumMenu のホスト判定だけ true にすり替える（ゲーム本体の AmHost は触らない）
 [HarmonyPatch(typeof(Utils), "get_isHost")]
 public static class Utils_isHost_Patch
 {
