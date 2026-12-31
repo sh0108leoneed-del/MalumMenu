@@ -97,7 +97,7 @@ public static class GriefCheats
             var w = AmongUsClient.Instance.StartRpcImmediately(
                 PlayerControl.LocalPlayer.NetId, (byte)RpcCalls.ProtectPlayer,
                 SendOption.Reliable, AmongUsClient.Instance.HostId);
-            w.WriteNetObject(p);
+             w.WritePacked(p.NetId);
             w.Write(color);
             AmongUsClient.Instance.FinishRpcImmediately(w);
         }
