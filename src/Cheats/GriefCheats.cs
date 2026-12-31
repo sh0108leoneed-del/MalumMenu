@@ -222,12 +222,12 @@ public static class GriefCheats
         }
     }
 
-    public static void KillTeam(AmongUs.GameOptions.RoleTeamTypes team)
+    public static void KillTeam(string team)
     {
         foreach (var p in PlayerControl.AllPlayerControls)
         {
             if (!p || !p.Data || !p.Data.Role || p == PlayerControl.LocalPlayer) continue;
-            if (p.Data.Role.TeamType != team) continue;
+            if (p.Data.Role.TeamType.ToString() != team) continue;
             var target = p;
             Queue(() => KillOne(target));
         }
